@@ -27,7 +27,8 @@ Area amministrativa:
 - anagrafica di famiglie e allievi, inclusi codice fiscale, residenza e più
   accessi e-mail per lo stesso nucleo;
 - corsi con periodo, giorno e ora settimanale collegati automaticamente al
-  calendario, oltre a lezioni singole e recuperi;
+  calendario, possibilità di spostare una singola occorrenza senza cambiare la
+  ricorrenza, oltre a lezioni singole e recuperi;
 - lezioni individuali gestite dalla scheda dell'allievo, con orario fisso
   settimanale oppure appuntamenti variabili;
 - anteprima dell'area famiglia, riservata all'account amministrativo di Valeria,
@@ -169,7 +170,9 @@ conferma. Va applicata prima di pubblicare il frontend che invia il nuovo
 parametro `p_paid_at`.
 `023` introduce i promemoria amministrativi dei rinnovi; `027` li estende ai
 piani annuali e mantiene mensili, trimestrali e annuali coerenti con il piano
-salvato nella scheda dell’allievo.
+salvato nella scheda dell’allievo. `028` consente di eliminare appuntamenti
+individuali manuali non ancora svolti; `029` consente di spostare una singola
+occorrenza dei calendari ricorrenti senza modificare le date successive.
 Non creare manualmente in produzione tabelle o procedure che divergano dalle
 migrazioni.
 

@@ -1434,10 +1434,40 @@ function schoolClosuresForStudent(studentId) {
 
   function canRescheduleLesson(lesson) {
     if (
+      state.role !== ROLE_ADMIN ||
+      !state.data ||
+      !lesson ||
+      lesson.status !== "scheduled" ||
+      !["manual", "course_schedule", "enrollment_schedule"].includes(
+        lesson.origin,
+      ) ||
+      ["makeup", "recovery"].includes(lesson.lesson_type)
+    ) {
+      return false;
+    }
+    const hasRecordedAttendance = state.data.attendance.some(
+      (item) =>
+        item.lesson_id === lesson.id &&
+        item.status &&
+        item.status !== "pending",
+    );
+    const hasLinkedMakeup = state.data.makeupCredits.some(
+      (item) =>
+        item.source_lesson_id === lesson.id ||
+        item.used_lesson_id === lesson.id,
+    );
+    return !hasRecordedAttendance && !hasLinkedMakeup;
+  }
+
+  function canDeleteIndividualLesson(lesson) {
+    if (
+      state.role !== ROLE_ADMIN ||
       !state.data ||
       !lesson ||
       lesson.status !== "scheduled" ||
       lesson.origin !== "manual" ||
+      !lesson.student_id ||
+      new Date(lesson.starts_at) < new Date() ||
       ["makeup", "recovery"].includes(lesson.lesson_type)
     ) {
       return false;
@@ -2164,6 +2194,7 @@ function schoolClosuresForStudent(studentId) {
             (lesson) =>
               lesson.enrollment_id === enrollment.id &&
               lesson.origin === "enrollment_schedule" &&
+              !lesson.schedule_overridden &&
               lesson.status === "scheduled" &&
               new Date(lesson.starts_at) >= now &&
               !this.data.attendance.some(
@@ -2200,7 +2231,10 @@ function schoolClosuresForStudent(studentId) {
           const duplicate = this.data.lessons.some(
             (lesson) =>
               lesson.student_id === student?.id &&
-              lesson.starts_at === start.toISOString() &&
+              ((lesson.origin === "enrollment_schedule" &&
+                lesson.enrollment_id === enrollment.id &&
+                lesson.occurrence_on === occurrenceOn) ||
+                lesson.starts_at === start.toISOString()) &&
               !String(lesson.status).startsWith("cancelled"),
           );
           if (
@@ -2272,7 +2306,24 @@ function schoolClosuresForStudent(studentId) {
         title: payload.title || lesson.title,
         location: payload.location || "",
         notes: payload.notes || "",
+        schedule_overridden: [
+          "course_schedule",
+          "enrollment_schedule",
+        ].includes(lesson.origin),
       });
+      return lesson;
+    }
+
+    async deleteIndividualLesson(lessonId) {
+      const lesson = this.data.lessons.find((item) => item.id === lessonId);
+      if (!lesson || !canDeleteIndividualLesson(lesson)) {
+        throw new Error(
+          "Questa lezione individuale non può essere eliminata perché non è più modificabile.",
+        );
+      }
+      this.data.lessons = this.data.lessons.filter(
+        (item) => item.id !== lessonId,
+      );
       return lesson;
     }
 
@@ -2330,6 +2381,7 @@ function schoolClosuresForStudent(studentId) {
             (lesson) =>
               lesson.course_id === course.id &&
               lesson.origin === "course_schedule" &&
+              !lesson.schedule_overridden &&
               lesson.occurrence_on >= pruneFrom &&
               new Date(lesson.starts_at) >= now &&
               lesson.status === "scheduled" &&
@@ -3652,6 +3704,15 @@ function schoolClosuresForStudent(studentId) {
         p_location: payload.location || null,
         p_notes: payload.notes || "",
       });
+      if (error) throw error;
+      return data;
+    }
+
+    async deleteIndividualLesson(lessonId) {
+      const { data, error } = await this.client.rpc(
+        "admin_delete_manual_individual_lesson",
+        { p_lesson_id: lessonId },
+      );
       if (error) throw error;
       return data;
     }
@@ -7421,15 +7482,15 @@ if (automaticClosure) {
     if (!canRescheduleLesson(lesson)) {
       toast(
         "Lezione non modificabile",
-        lesson.origin === "course_schedule"
-          ? "È generata dal corso: modifica giorno, ora o periodo nelle impostazioni del corso."
-          : lesson.origin === "enrollment_schedule"
-            ? "È generata dall’orario fisso: modifica la programmazione dalla scheda dell’allievo."
-          : "Ha già presenze registrate o recuperi collegati. Annullala e crea una nuova data.",
+        "Ha già presenze registrate o recuperi collegati. Annullala e crea una nuova data.",
         "warning",
       );
       return;
     }
+    const isScheduleOccurrence = [
+      "course_schedule",
+      "enrollment_schedule",
+    ].includes(lesson.origin);
     const course = courseForLesson(lesson);
     const duration = Math.max(
       15,
@@ -7438,8 +7499,10 @@ if (automaticClosure) {
       ),
     );
     openModal({
-      title: "Modifica lezione",
-      subtitle: `${course?.name || "Corso"} · il cambio sarà visibile alle famiglie`,
+      title: isScheduleOccurrence ? "Sposta questa lezione" : "Modifica lezione",
+      subtitle: isScheduleOccurrence
+        ? `${course?.name || "Corso"} · cambierà solo questa data, non le lezioni successive`
+        : `${course?.name || "Corso"} · il cambio sarà visibile alle famiglie`,
       className: "modal--lg",
       body: `
         <form id="edit-lesson-form">
@@ -7455,7 +7518,7 @@ if (automaticClosure) {
           </div>
         </form>
       `,
-      footer: `<button class="btn btn--secondary" type="button" data-action="close-modal">Annulla</button><button class="btn btn--primary" type="submit" form="edit-lesson-form">Salva modifiche</button>`,
+      footer: `<button class="btn btn--secondary" type="button" data-action="close-modal">Annulla</button><button class="btn btn--primary" type="submit" form="edit-lesson-form">${isScheduleOccurrence ? "Conferma spostamento" : "Salva modifiche"}</button>`,
     });
   }
 
@@ -7521,15 +7584,16 @@ if (automaticClosure) {
         ${lesson.notes ? `<div class="setting-section"><h3>Nota sulla lezione</h3><p class="muted">${escapeHTML(lesson.notes)}</p></div>` : ""}
         ${lesson.cancellation_reason ? `<div class="setting-section"><h3>Motivo annullamento</h3><p class="muted">${escapeHTML(lesson.cancellation_reason)}</p></div>` : ""}
         ${isRecovery && !recoveryCompletionReady ? `<div class="info-callout" style="margin-top:16px">${icon("info", 17)}<p>Registra la presenza o l’assenza di tutti gli allievi assegnati prima di segnare il recupero come svolto.</p></div>` : ""}
-        ${managedByCourse ? `<div class="info-callout" style="margin-top:16px">${icon("repeat", 17)}<p><strong>Generata automaticamente dal corso.</strong> Per cambiare giorno, ora, durata o periodo modifica la programmazione del corso; il calendario futuro si aggiornerà insieme.</p></div>` : ""}
-        ${managedByEnrollment ? `<div class="info-callout" style="margin-top:16px">${icon("repeat", 17)}<p><strong>Generata dall’orario fisso dell’allievo.</strong> La programmazione si modifica dalla scheda dell’allievo.</p></div>` : ""}
+        ${managedByCourse ? `<div class="info-callout" style="margin-top:16px">${icon("repeat", 17)}<p><strong>Generata automaticamente dal corso.</strong> Puoi spostare solo questa lezione oppure modificare giorno, ora o periodo del corso per aggiornare la programmazione ricorrente.</p></div>` : ""}
+        ${managedByEnrollment ? `<div class="info-callout" style="margin-top:16px">${icon("repeat", 17)}<p><strong>Generata dall’orario fisso dell’allievo.</strong> Puoi spostare solo questa lezione oppure modificare la programmazione dalla scheda dell’allievo.</p></div>` : ""}
+        ${lesson.schedule_overridden ? `<div class="info-callout" style="margin-top:16px">${icon("info", 17)}<p>Questa singola occorrenza è stata spostata. Le altre lezioni mantengono la programmazione abituale.</p></div>` : ""}
         ${rescheduleBlocked ? `<div class="info-callout" style="margin-top:16px">${icon("info", 17)}<p>Questa lezione ha già presenze o recuperi collegati: per cambiare data, annullala e creane una nuova.</p></div>` : ""}
       `,
       footer: `
         <button class="btn btn--secondary" type="button" data-action="close-modal">Chiudi</button>
         ${
           lesson.status === "scheduled"
-            ? `${managedByCourse ? `<button class="btn btn--secondary" type="button" data-action="edit-course" data-course-id="${escapeHTML(course?.id || "")}">${icon("edit", 15)} Modifica corso</button>` : managedByEnrollment ? `<button class="btn btn--secondary" type="button" data-action="open-individual-schedule" data-student-id="${escapeHTML(lesson.student_id || "")}">${icon("edit", 15)} Modifica orario</button>` : !isRecovery && !rescheduleBlocked ? `<button class="btn btn--secondary" type="button" data-action="edit-lesson" data-lesson-id="${escapeHTML(lesson.id)}">${icon("edit", 15)} Modifica</button>` : ""}<button class="btn btn--danger" type="button" data-action="open-cancel-lesson" data-lesson-id="${escapeHTML(lesson.id)}">Annulla lezione</button>${recoveryCompletionReady ? `<button class="btn btn--primary" type="button" data-action="update-lesson-status" data-lesson-id="${escapeHTML(lesson.id)}" data-status="completed">${icon("checkSimple", 15)} Segna svolta</button>` : ""}`
+            ? `${managedByCourse ? `<button class="btn btn--secondary" type="button" data-action="edit-course" data-course-id="${escapeHTML(course?.id || "")}">${icon("edit", 15)} Modifica corso</button>` : managedByEnrollment ? `<button class="btn btn--secondary" type="button" data-action="open-individual-schedule" data-student-id="${escapeHTML(lesson.student_id || "")}">${icon("edit", 15)} Modifica orario</button>` : !isRecovery && !rescheduleBlocked ? `<button class="btn btn--secondary" type="button" data-action="edit-lesson" data-lesson-id="${escapeHTML(lesson.id)}">${icon("edit", 15)} Modifica</button>` : ""}${managedBySchedule && canRescheduleLesson(lesson) ? `<button class="btn btn--secondary" type="button" data-action="edit-lesson" data-lesson-id="${escapeHTML(lesson.id)}">${icon("edit", 15)} Sposta questa lezione</button>` : ""}${canDeleteIndividualLesson(lesson) ? `<button class="btn btn--danger" type="button" data-action="delete-individual-lesson" data-lesson-id="${escapeHTML(lesson.id)}">Elimina</button>` : ""}<button class="btn btn--danger" type="button" data-action="open-cancel-lesson" data-lesson-id="${escapeHTML(lesson.id)}">Annulla lezione</button>${recoveryCompletionReady ? `<button class="btn btn--primary" type="button" data-action="update-lesson-status" data-lesson-id="${escapeHTML(lesson.id)}" data-status="completed">${icon("checkSimple", 15)} Segna svolta</button>` : ""}`
             : ""
         }
       `,
@@ -9444,6 +9508,38 @@ if (automaticClosure) {
       openCancelManualPaymentModal(actionTarget.dataset.paymentId);
     } else if (action === "open-cancel-lesson") {
       openCancelLessonModal(actionTarget.dataset.lessonId);
+    } else if (action === "delete-individual-lesson") {
+      const lesson = state.data.lessons.find(
+        (item) => item.id === actionTarget.dataset.lessonId,
+      );
+      if (!canDeleteIndividualLesson(lesson)) {
+        toast(
+          "Eliminazione non consentita",
+          "Elimina soltanto appuntamenti individuali futuri senza presenze o recuperi collegati.",
+          "warning",
+        );
+        return;
+      }
+      if (
+        !window.confirm(
+          "Vuoi eliminare definitivamente questo appuntamento individuale?",
+        )
+      ) {
+        return;
+      }
+      setButtonLoading(actionTarget, true, "Eliminazione…");
+      try {
+        await state.store.deleteIndividualLesson(actionTarget.dataset.lessonId);
+        closeModal();
+        await refreshData();
+        toast(
+          "Appuntamento eliminato",
+          "La lezione individuale è stata rimossa dal calendario.",
+        );
+      } catch (error) {
+        setButtonLoading(actionTarget, false);
+        toast("Eliminazione non riuscita", error.message, "error");
+      }
     } else if (action === "create-makeup-lesson") {
       const courseId = actionTarget.dataset.courseId;
       closeModal();
@@ -9782,6 +9878,13 @@ if (automaticClosure) {
             : "La data è ora nel calendario. Le serie ordinarie restano collegate al corso.",
         );
       } else if (formId === "edit-lesson-form") {
+        const lessonBeingEdited = state.data.lessons.find(
+          (item) => item.id === values.lesson_id,
+        );
+        const movedScheduleOccurrence = [
+          "course_schedule",
+          "enrollment_schedule",
+        ].includes(lessonBeingEdited?.origin);
         if (schoolClosureForDate(values.date)) {
           throw new Error(
             "La data è segnata come chiusura. Scegli un’altra giornata.",
@@ -9800,8 +9903,10 @@ if (automaticClosure) {
         closeModal();
         await refreshData();
         toast(
-          "Lezione aggiornata",
-          "La nuova data e le informazioni sono visibili alle famiglie.",
+          movedScheduleOccurrence ? "Lezione spostata" : "Lezione aggiornata",
+          movedScheduleOccurrence
+            ? "È stata spostata solo questa data; le lezioni successive restano invariate."
+            : "La nuova data e le informazioni sono visibili alle famiglie.",
         );
       } else if (formId === "course-form") {
         const scheduleValues = [
