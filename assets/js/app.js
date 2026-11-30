@@ -2330,6 +2330,7 @@ function schoolClosuresForStudent(studentId) {
     async updateLessonStatus(lessonId, status, cancellationReason) {
       const lesson = this.data.lessons.find((item) => item.id === lessonId);
       if (!lesson) throw new Error("Lezione non trovata.");
+      const previousStatus = lesson.status;
       lesson.status = status;
       lesson.cancellation_reason = cancellationReason || null;
       if (String(status).startsWith("cancelled")) {
@@ -2360,6 +2361,94 @@ function schoolClosuresForStudent(studentId) {
             ]
               .filter(Boolean)
               .join(" · ");
+          }
+        });
+      }
+      if (
+        previousStatus === "scheduled" &&
+        status === "cancelled_teacher" &&
+        lesson.lesson_type === "regular"
+      ) {
+        const lessonDay = dateKey(lesson.starts_at);
+        const enrollments = this.data.enrollments
+          .filter(
+            (enrollment) =>
+              enrollment.course_id === lesson.course_id &&
+              enrollment.is_active !== false &&
+              (!enrollment.starts_on || enrollment.starts_on <= lessonDay) &&
+              (!enrollment.ends_on || enrollment.ends_on >= lessonDay) &&
+              (!lesson.student_id ||
+                enrollment.student_id === lesson.student_id) &&
+              this.data.students.some(
+                (student) =>
+                  student.id === enrollment.student_id &&
+                  student.is_active !== false,
+              ),
+          )
+          .sort((a, b) =>
+            String(b.starts_on || "").localeCompare(
+              String(a.starts_on || ""),
+            ),
+          );
+        const roster = new Map();
+        enrollments.forEach((enrollment) => {
+          if (!roster.has(enrollment.student_id)) {
+            roster.set(enrollment.student_id, enrollment);
+          }
+        });
+        if (
+          lesson.student_id &&
+          !roster.has(lesson.student_id) &&
+          this.data.students.some(
+            (student) =>
+              student.id === lesson.student_id &&
+              student.is_active !== false,
+          )
+        ) {
+          roster.set(lesson.student_id, null);
+        }
+
+        roster.forEach((enrollment, studentId) => {
+          const expiresOn = [
+            enrollment?.ends_on,
+            this.data.settings.makeup_deadline,
+            dateKey(addDays(new Date(), 180)),
+          ]
+            .filter(Boolean)
+            .sort()[0];
+          const credit = this.data.makeupCredits.find(
+            (item) =>
+              item.student_id === studentId &&
+              item.source_lesson_id === lesson.id,
+          );
+          const reason = [
+            "Lezione annullata dall’insegnante",
+            cancellationReason,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          if (credit) {
+            if (!["scheduled", "used"].includes(credit.status)) {
+              credit.enrollment_id =
+                enrollment?.id || credit.enrollment_id || null;
+              credit.used_lesson_id = null;
+              credit.used_at = null;
+              credit.status = "available";
+              credit.reason = reason;
+              credit.expires_on = expiresOn || null;
+            }
+          } else {
+            this.data.makeupCredits.push({
+              id: `makeup-${Date.now()}-${studentId}`,
+              student_id: studentId,
+              enrollment_id: enrollment?.id || null,
+              source_lesson_id: lesson.id,
+              used_lesson_id: null,
+              status: "available",
+              reason,
+              expires_on: expiresOn || null,
+              created_at: new Date().toISOString(),
+            });
           }
         });
       }
@@ -5662,7 +5751,7 @@ function schoolClosuresForStudent(studentId) {
         <span class="makeup-copy">
           <strong>${escapeHTML(fullName(student))}</strong>
           <span>
-            ${source ? `Assenza del ${escapeHTML(formatDate(source.starts_at))}` : "Recupero manuale"}
+            ${source ? `${source.status === "cancelled_teacher" ? "Lezione annullata" : "Assenza"} del ${escapeHTML(formatDate(source.starts_at))}` : "Recupero manuale"}
             ${target ? ` · assegnato al ${escapeHTML(formatDate(target.starts_at))} alle ${escapeHTML(formatTime(target.starts_at))}` : ""}
             ${credit.expires_on ? ` · scade ${escapeHTML(formatDate(credit.expires_on))}` : ""}
           </span>
@@ -6576,7 +6665,7 @@ function schoolClosuresForStudent(studentId) {
           <span class="makeup-icon">${icon("repeat", 18)}</span>
           <span class="makeup-copy">
             <strong>${escapeHTML(makeupEffectiveStatus(item) === "scheduled" && used ? `Recupero del ${formatDate(used.starts_at)}` : item.reason || "Credito di recupero")}</strong>
-            <span>${source ? `Da lezione del ${formatDate(source.starts_at)}` : "Recupero"}${item.expires_on ? ` · entro ${formatDate(item.expires_on)}` : ""}</span>
+            <span>${source ? `${source.status === "cancelled_teacher" ? "Da lezione annullata del" : "Da lezione del"} ${formatDate(source.starts_at)}` : "Recupero"}${item.expires_on ? ` · entro ${formatDate(item.expires_on)}` : ""}</span>
           </span>
           ${statusBadge("makeup", makeupEffectiveStatus(item))}
         </div>
@@ -6606,8 +6695,8 @@ function schoolClosuresForStudent(studentId) {
             ${icon("info", 18)}
             <p>${
               canMakeup
-                ? "Il piano può prevedere recuperi per assenze comunicate nei tempi, entro la scadenza indicata e in un gruppo compatibile."
-                : "Il piano attuale non prevede recuperi automatici: eventuali eccezioni vengono concordate direttamente con Valeria."
+                ? "Il piano può prevedere recuperi per assenze comunicate nei tempi, entro la scadenza indicata e in un gruppo compatibile. Le lezioni annullate dall’insegnante generano comunque un credito per ogni allievo iscritto."
+                : "Il piano non prevede recuperi automatici per le assenze; le lezioni annullate dall’insegnante generano comunque un credito per ogni allievo iscritto."
             }</p>
           </div>
           <p class="muted" style="margin:16px 0 0;font-size:11px">I recuperi vengono proposti e assegnati da Valeria in base all’età, al percorso e ai posti disponibili.</p>
@@ -7239,7 +7328,7 @@ if (automaticClosure) {
     openModal({
       title: `Assegna recupero · ${fullName(student)}`,
       subtitle: source
-        ? `Credito dalla lezione del ${formatDate(source.starts_at)}`
+        ? `Credito dalla ${source.status === "cancelled_teacher" ? "lezione annullata" : "lezione"} del ${formatDate(source.starts_at)}`
         : "Credito di recupero",
       className: "modal--sm",
       body: compatible.length
@@ -7304,7 +7393,7 @@ if (automaticClosure) {
           (lesson) => lesson.id === credit.source_lesson_id,
         );
         const baseLabel = source
-          ? `Assenza del ${formatDate(source.starts_at)} · ${credit.reason || "credito esistente"}`
+          ? `${source.status === "cancelled_teacher" ? "Lezione annullata" : "Assenza"} del ${formatDate(source.starts_at)} · ${credit.reason || "credito esistente"}`
           : credit.reason || "Recupero esistente";
         const label = makeupEffectiveStatus(credit) === "expired"
           ? `${baseLabel} · scaduto, solo retroattivo`
@@ -7543,7 +7632,7 @@ if (automaticClosure) {
             <label for="cancellation-reason">Messaggio per le famiglie</label>
             <textarea class="textarea" id="cancellation-reason" name="cancellation_reason" rows="4" placeholder="Es. La lezione sarà riprogrammata; seguirà una nuova data." required></textarea>
           </div>
-          <div class="info-callout" style="margin-top:16px">${icon("info", 17)}<p>Se è una sessione di recupero, i crediti assegnati torneranno disponibili automaticamente.</p></div>
+          <div class="info-callout" style="margin-top:16px">${icon("info", 17)}<p>Se scegli <strong>Annullata dall’insegnante</strong>, il gestionale crea un credito di recupero per ogni allievo iscritto. Potrai poi decidere se fissare una lezione extra o inserirlo in un gruppo esistente. Se è una sessione di recupero, i crediti assegnati torneranno disponibili automaticamente.</p></div>
         </form>
       `,
       footer: `<button class="btn btn--secondary" type="button" data-action="close-modal">Indietro</button><button class="btn btn--danger" type="submit" form="cancel-lesson-form">Annulla lezione</button>`,
@@ -10037,7 +10126,9 @@ if (automaticClosure) {
         await refreshData();
         toast(
           "Lezione annullata",
-          "Il cambiamento e il motivo sono visibili alle famiglie interessate.",
+          values.status === "cancelled_teacher"
+            ? "È stato creato un credito di recupero per ogni allievo iscritto; potrai programmare tu data e modalità."
+            : "Il cambiamento e il motivo sono visibili alle famiglie interessate.",
         );
       } else if (formId === "invoice-form") {
         const amountCents = Math.round(Number(values.amount_eur) * 100);

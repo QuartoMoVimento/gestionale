@@ -172,7 +172,10 @@ parametro `p_paid_at`.
 piani annuali e mantiene mensili, trimestrali e annuali coerenti con il piano
 salvato nella scheda dell’allievo. `028` consente di eliminare appuntamenti
 individuali manuali non ancora svolti; `029` consente di spostare una singola
-occorrenza dei calendari ricorrenti senza modificare le date successive.
+occorrenza dei calendari ricorrenti senza modificare le date successive. `030`
+crea un credito di recupero per ciascun allievo iscritto quando una lezione
+ordinaria viene annullata dall’insegnante, indipendentemente dal piano; il
+recupero resta da programmare manualmente.
 Non creare manualmente in produzione tabelle o procedure che divergano dalle
 migrazioni.
 
