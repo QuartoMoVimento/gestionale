@@ -175,7 +175,12 @@ individuali manuali non ancora svolti; `029` consente di spostare una singola
 occorrenza dei calendari ricorrenti senza modificare le date successive. `030`
 crea un credito di recupero per ciascun allievo iscritto quando una lezione
 ordinaria viene annullata dall’insegnante, indipendentemente dal piano; il
-recupero resta da programmare manualmente.
+recupero resta da programmare manualmente. `031` rimuove il termine generale
+configurabile e il limite automatico di 180 giorni: ogni nuovo credito scade il
+30 aprile 2027, indipendentemente dal piano, anche se creato manualmente. I
+crediti disponibili o proposti già aperti vengono aggiornati alla nuova
+scadenza; quelli prima segnati scaduti vengono riattivati se il termine non è
+ancora passato.
 Non creare manualmente in produzione tabelle o procedure che divergano dalle
 migrazioni.
 

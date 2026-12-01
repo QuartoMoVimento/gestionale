@@ -13,6 +13,7 @@
   );
 
   const ROLE_ADMIN = "admin";
+  const MAKEUP_DEADLINE = "2027-04-30";
   const ROLE_FAMILY = "family";
   const FAMILY_PREVIEW_ADMIN_EMAIL = "quartomov@gmail.com";
   const WHATSAPP_URL =
@@ -2054,14 +2055,6 @@ function schoolClosuresForStudent(studentId) {
               status === "absent_excused" &&
               recoveryAllowed &&
               notifiedInTime;
-            const fallbackExpiry = dateKey(addDays(todayKey(), 180));
-            const expiry = [
-              enrollment?.ends_on,
-              this.data.settings.makeup_deadline,
-              fallbackExpiry,
-            ]
-              .filter(Boolean)
-              .sort()[0];
             const values = {
               id:
                 sourceCredit?.id ||
@@ -2077,7 +2070,7 @@ function schoolClosuresForStudent(studentId) {
                   : !recoveryAllowed
                     ? "Il piano non prevede recuperi"
                     : "Preavviso inferiore al termine previsto",
-              expires_on: eligible ? expiry : null,
+              expires_on: eligible ? MAKEUP_DEADLINE : null,
               created_at:
                 sourceCredit?.created_at || new Date().toISOString(),
             };
@@ -2409,13 +2402,7 @@ function schoolClosuresForStudent(studentId) {
         }
 
         roster.forEach((enrollment, studentId) => {
-          const expiresOn = [
-            enrollment?.ends_on,
-            this.data.settings.makeup_deadline,
-            dateKey(addDays(new Date(), 180)),
-          ]
-            .filter(Boolean)
-            .sort()[0];
+          const expiresOn = MAKEUP_DEADLINE;
           const credit = this.data.makeupCredits.find(
             (item) =>
               item.student_id === studentId &&
@@ -3207,7 +3194,7 @@ function schoolClosuresForStudent(studentId) {
         };
       }
 
-      if (credit?.expires_on && dateKey(lesson.starts_at) > credit.expires_on) {
+      if (dateKey(lesson.starts_at) > MAKEUP_DEADLINE) {
         throw new Error("La data scelta supera la scadenza del recupero.");
       }
       if (payload.mode === "individual") this.data.lessons.push(lesson);
@@ -3220,7 +3207,7 @@ function schoolClosuresForStudent(studentId) {
           used_lesson_id: null,
           status: "available",
           reason: "Recupero aggiunto manualmente da Valeria",
-          expires_on: null,
+          expires_on: MAKEUP_DEADLINE,
           used_at: null,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
@@ -3232,6 +3219,7 @@ function schoolClosuresForStudent(studentId) {
         used_lesson_id: lesson.id,
         status: "scheduled",
         reason: "Recupero programmato manualmente da Valeria",
+        expires_on: MAKEUP_DEADLINE,
         used_at: null,
         updated_at: new Date().toISOString(),
       });
@@ -4194,7 +4182,7 @@ function schoolClosuresForStudent(studentId) {
               source_lesson_id: null,
               status: "available",
               reason: "Recupero aggiunto manualmente da Valeria",
-              expires_on: null,
+              expires_on: MAKEUP_DEADLINE,
             })
             .select("*")
             .single();
@@ -4203,10 +4191,7 @@ function schoolClosuresForStudent(studentId) {
           createdCreditId = credit.id;
         }
 
-        if (
-          credit.expires_on &&
-          dateKey(lesson.starts_at) > credit.expires_on
-        ) {
+        if (dateKey(lesson.starts_at) > MAKEUP_DEADLINE) {
           throw new Error("La data scelta supera la scadenza del recupero.");
         }
 
@@ -4217,6 +4202,7 @@ function schoolClosuresForStudent(studentId) {
             used_lesson_id: lesson.id,
             status: "scheduled",
             reason: "Recupero programmato manualmente da Valeria",
+            expires_on: MAKEUP_DEADLINE,
             used_at: null,
           })
           .eq("id", credit.id)
@@ -6078,13 +6064,12 @@ function schoolClosuresForStudent(studentId) {
           </div>
           <div class="setting-section">
             <h3>Anno didattico</h3>
-            <p>Periodo usato per calendario, iscrizioni e scadenza dei recuperi.</p>
+            <p>Periodo usato per calendario e iscrizioni. Tutti i crediti di recupero scadono il 30 aprile 2027.</p>
             <div class="form-grid">
               <div class="field"><label for="academic-label">Etichetta</label><input class="input" id="academic-label" name="academic_year_label" value="${escapeHTML(settings.academic_year_label || "")}" placeholder="2026/2027" /></div>
               <div class="field"><label for="notice-hours">Preavviso assenza (ore)</label><input class="input" id="notice-hours" name="absence_notice_hours" type="number" min="0" max="168" value="${escapeHTML(settings.absence_notice_hours ?? 24)}" /></div>
               <div class="field"><label for="academic-start">Inizio corsi</label><input class="input" id="academic-start" name="academic_year_start" type="date" value="${escapeHTML(settings.academic_year_start || "")}" /></div>
               <div class="field"><label for="academic-end">Fine corsi</label><input class="input" id="academic-end" name="academic_year_end" type="date" value="${escapeHTML(settings.academic_year_end || "")}" /></div>
-              <div class="field"><label for="makeup-deadline">Termine recuperi</label><input class="input" id="makeup-deadline" name="makeup_deadline" type="date" value="${escapeHTML(settings.makeup_deadline || "")}" /></div>
             </div>
           </div>
           <div class="modal__footer" style="margin:22px -21px -21px"><button class="btn btn--primary" type="submit">Salva regole</button></div>

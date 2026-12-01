@@ -517,7 +517,7 @@
         used_lesson_id: null,
         status: "available",
         reason: "Assenza comunicata nei termini",
-        expires_on: isoDay(120),
+        expires_on: "2027-04-30",
         created_at: isoTime(-14, 18, 0),
       },
       {
@@ -537,7 +537,7 @@
         used_lesson_id: "lesson-22",
         status: "scheduled",
         reason: "Recupero concordato",
-        expires_on: isoDay(150),
+        expires_on: "2027-04-30",
         created_at: isoTime(-18, 18, 0),
       },
       {
@@ -547,7 +547,7 @@
         used_lesson_id: "lesson-25",
         status: "used",
         reason: "Recupero individuale completato",
-        expires_on: isoDay(60),
+        expires_on: "2027-04-30",
         created_at: isoTime(-2, 16, 45),
       },
     ];
